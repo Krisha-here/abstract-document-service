@@ -137,3 +137,52 @@ async def generate_docx(
         fd, dest=tempfile.mkstemp(suffix=result.suffix,prefix="abstract_"); os.close(fd)
         shutil.copyfile(result,dest)
         return FileResponse(dest,media_type=media,filename=result.name)
+
+@app.post("/docx-to-pdf")
+async def convert_docx_to_pdf(file: UploadFile = File(...)):
+    if not (file.filename or "").lower().endswith(".docx"):
+        raise HTTPException(415, "Input must be a DOCX file")
+
+    lo = shutil.which("libreoffice") or shutil.which("soffice")
+    if not lo:
+        raise HTTPException(501, "LibreOffice is not installed")
+
+    raw = await file.read()
+    if not raw.startswith(b"PK"):
+        raise HTTPException(400, "Invalid DOCX file")
+
+    with tempfile.TemporaryDirectory() as td:
+        work = Path(td)
+        source = work / "input.docx"
+        source.write_bytes(raw)
+
+        run = subprocess.run(
+            [
+                lo, "--headless",
+                "--convert-to", "pdf",
+                "--outdir", td,
+                str(source)
+            ],
+            capture_output=True,
+            text=True,
+            timeout=90
+        )
+
+        result = work / "input.pdf"
+
+        if run.returncode != 0 or not result.exists():
+            raise HTTPException(
+                500, "PDF conversion failed: " + run.stderr[-1000:]
+            )
+
+        import os
+        fd, dest = tempfile.mkstemp(suffix=".pdf", prefix="abstract_")
+        os.close(fd)
+        shutil.copyfile(result, dest)
+
+        return FileResponse(
+            dest,
+            media_type="application/pdf",
+            filename="completed_abstract.pdf"
+        )
+
